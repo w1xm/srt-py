@@ -4,19 +4,19 @@
 # SPDX-License-Identifier: GPL-3.0
 #
 # GNU Radio Python Flow Graph
-# Title: Weighted Overlap and FFT
-# GNU Radio version: 3.10.10.0
+# Title: weighted_overlap_fft
+# GNU Radio version: 3.10.12.0
 
 from gnuradio import blocks
 from gnuradio import fft
 from gnuradio.fft import window
-from gnuradio import filter
 from gnuradio import gr
 from gnuradio.filter import firdes
 import sys
 import signal
 import math
 import numpy as np
+import threading
 
 
 
@@ -27,7 +27,7 @@ import numpy as np
 class weighted_overlap_fft(gr.hier_block2):
     def __init__(self, fft_window=window.blackmanharris(256), num_bins=256, num_integrations=100000):
         gr.hier_block2.__init__(
-            self, "Weighted Overlap and FFT",
+            self, "weighted_overlap_fft",
                 gr.io_signature(1, 1, gr.sizeof_gr_complex*1),
                 gr.io_signature(1, 1, gr.sizeof_gr_complex*num_bins),
         )
@@ -51,7 +51,6 @@ class weighted_overlap_fft(gr.hier_block2):
         ##################################################
 
         self.fft_vxx_0 = fft.fft_vcc(num_bins, True, fft_window, True, 3)
-        self.dc_blocker_xx_0 = filter.dc_blocker_cc((num_bins*num_integrations), False)
         self.blocks_stream_to_vector_0_2 = blocks.stream_to_vector(gr.sizeof_gr_complex*1, num_bins)
         self.blocks_stream_to_vector_0_1 = blocks.stream_to_vector(gr.sizeof_gr_complex*1, num_bins)
         self.blocks_stream_to_vector_0_0 = blocks.stream_to_vector(gr.sizeof_gr_complex*1, num_bins)
@@ -86,16 +85,15 @@ class weighted_overlap_fft(gr.hier_block2):
         self.connect((self.blocks_stream_to_vector_0_0, 0), (self.blocks_multiply_const_vxx_0_0_0, 0))
         self.connect((self.blocks_stream_to_vector_0_1, 0), (self.blocks_multiply_const_vxx_0_0, 0))
         self.connect((self.blocks_stream_to_vector_0_2, 0), (self.blocks_multiply_const_vxx_0_0_0_0, 0))
-        self.connect((self.dc_blocker_xx_0, 0), (self.blocks_skiphead_0, 0))
         self.connect((self.fft_vxx_0, 0), (self, 0))
-        self.connect((self, 0), (self.dc_blocker_xx_0, 0))
-
+        self.connect((self, 0), (self.blocks_skiphead_0, 0))
 
     def get_fft_window(self):
         return self.fft_window
 
     def set_fft_window(self, fft_window):
         self.fft_window = fft_window
+        self.fft_vxx_0.set_window(self.fft_window)
 
     def get_num_bins(self):
         return self.num_bins
@@ -141,4 +139,3 @@ class weighted_overlap_fft(gr.hier_block2):
         self.blocks_multiply_const_vxx_0_0.set_k(self.custom_window[2*self.num_bins:3*self.num_bins])
         self.blocks_multiply_const_vxx_0_0_0.set_k(self.custom_window[self.num_bins:2*self.num_bins])
         self.blocks_multiply_const_vxx_0_0_0_0.set_k(self.custom_window[0:self.num_bins])
-

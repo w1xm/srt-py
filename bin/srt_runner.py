@@ -119,8 +119,9 @@ if __name__ == "__main__":
             host = config_dict.get("BIGDISH_HOST", "172.25.15.11")
             port = config_dict.get("BIGDISH_PORT", 1234)
             try:
-                probe = BigDishClient(host, port, user, password)
-                session_granted = probe.init_session(kick_others=False)
+                probe = BigDishClient(host, port)
+                probe.authenticate_connection(user, password)
+                session_granted = probe.initialize_connection(kick_others=False)
                 probe.close()
             except PermissionError as e:
                 print(f"Error: {e}")

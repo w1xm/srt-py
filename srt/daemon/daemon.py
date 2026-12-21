@@ -1494,16 +1494,17 @@ Commands Coming in Over ZMQ PUSH/PULL
                     if self.bigdish_config is None:
                         self.log_message("bigdish_connect: motor is not W1XMBIGDISH")
                     else:
-                        kick = len(command_parts) > 1 and command_parts[1].lower() == "kick"
-                        try:
-                            granted = self.rotor.motor.client.init_session(kick_others=kick)
-                            self.bigdish_session_busy = not granted
-                            if granted:
-                                self.log_message("BigDish session connected")
-                            else:
-                                self.log_message("BigDish session busy — another client is active")
-                        except Exception as e:
-                            self.log_message(f"BigDish connect error: {e}")
+                        self.log_message(f"Temporarily disabled for thread safety")
+                        # kick = len(command_parts) > 1 and command_parts[1].lower() == "kick"
+                        # try:
+                        #     granted = self.rotor.motor.client.initialize_connection(kick_others=kick)
+                        #     self.bigdish_session_busy = not granted
+                        #     if granted:
+                        #         self.log_message("BigDish session connected")
+                        #     else:
+                        #         self.log_message("BigDish session busy — another client is active")
+                        # except Exception as e:
+                        #     self.log_message(f"BigDish connect error: {e}")
                 else:
                     self.log_message(f"Command Not Identified '{command}'")
                 self.command_queue.task_done()

@@ -85,7 +85,7 @@ class blk(gr.sync_block):
                 hdr["OBSTIME"] = (num_bins * num_integrations) / samp_rate
 
                 hdr["DATE-OBS"] = date.strftime("%Y-%m-%d")
-                hdr["UTC"] = date.strftime("%H:%M:00%s")
+                hdr["UTC"] = date.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]+"Z"
                 hdr["METADATA"] = json.dumps(metadata)
 
                 #need to add an axis that separately includes real and complex parts of the data

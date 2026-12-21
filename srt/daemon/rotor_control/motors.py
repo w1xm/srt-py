@@ -808,8 +808,9 @@ class W1XMBigDishMotor(Motor):
         """
         super().__init__(None, None, (0.0, 360.0), (0.0, 85.0))
         self.position = (60.0, 30.0)
-        self.client = BigDishClient(host, port, user, password)
-        self.session_active = self.client.init_session(kick_others=kick_others)
+        self.client = BigDishClient(host, port)#, user, password)
+        self.client.authenticate_connection(user, password)
+        self.session_active = self.client.initialize_connection(kick_others=kick_others)
 
     def point(self, az, el):
         """Points the dish at a point
