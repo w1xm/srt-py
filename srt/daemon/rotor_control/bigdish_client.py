@@ -7,6 +7,7 @@ import weakref
 import threading
 from websockets.sync.client import connect
 
+import functools
 
 # Clients that have not been closed yet, held weakly so that registering here never keeps one
 # alive. At interpreter exit each is closed, which hands the server a proper websocket close
@@ -21,6 +22,15 @@ def _close_open_clients():
             client.close()
         except Exception:
             pass
+
+def _serialized(method):
+    """Run one whole request (send + wait for its reply) at a time per client."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._request_lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
 
 
 class BigDishClient:
@@ -42,9 +52,14 @@ class BigDishClient:
         self.received_messages = {}
         self.response_timeout = response_timeout
 
+        #thread locking to prevent message id collisions
+
+        self._request_lock = threading.RLock()
+
         # Replies land on the receive thread, so every access to received_messages is guarded by
         # this condition. Waiting on it rather than polling means a reply wakes its caller as
         # soon as it arrives, instead of on the next tick of a sleep loop.
+
         self._response_available = threading.Condition()
         self._connection_closed = None
 
@@ -120,10 +135,12 @@ class BigDishClient:
         self.close()
         return False
 
+    @_serialized
     def authenticate_connection(self, user, password):
         self.websocket.send(json.dumps({"type": "auth", "id": self.message_id, "user": user, "password": password, "version": "0.1.0"}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def initialize_connection(self, kick_others=False):
         '''
         escalate to INITIALIZED state so we can control the dish.
@@ -131,18 +148,22 @@ class BigDishClient:
         self.websocket.send(json.dumps({"type": "init", "id": self.message_id, "kick_others": kick_others}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def get_connections(self):
         self.websocket.send(json.dumps({"type": "get_connections", "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def get_active_users(self):
         self.websocket.send(json.dumps({"type": "get_active_users", "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def get_active_movement_command(self):
         self.websocket.send(json.dumps({"type": "get_active_movement_command", "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def get_offset(self):
         '''
         get the offset corrections currently applied by the dish control 
@@ -151,6 +172,7 @@ class BigDishClient:
         self.websocket.send(json.dumps({"type": "get_offset", "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def set_offset(self, az_offset, el_offset):
         '''
         program correctior for dish pointing errors or for feed offsets
@@ -165,14 +187,17 @@ class BigDishClient:
         self.websocket.send(json.dumps({"type": "set_offset", "az_offset" : az_offset, "el_offset" : el_offset, "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def stow_pos(self):
         self.websocket.send(json.dumps({"type": "stow_pos", "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def service_pos(self):
         self.websocket.send(json.dumps({"type": "service_pos", "id": self.message_id}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def goto_posvel(self, coords, coord1, coord2, vel1, vel2, executeat=None):
         #single handler for all posvel types 
         if coords == "azel":
@@ -184,6 +209,7 @@ class BigDishClient:
         else:
             return(f"Bad Command Coordinate System! {coords} is not a recognized coordinate system")
 
+    @_serialized
     def goto_posvel_azel(self, az_pos, el_pos, az_vel, el_vel, executeat=None):
         if executeat is not None:
             self.websocket.send(json.dumps({"type": "goto_posvel", "id": self.message_id, "coords": "azel", "executeat": executeat, "az_pos": az_pos, "az_vel": az_vel, "el_pos": el_pos, "el_vel": el_vel}))
@@ -191,6 +217,7 @@ class BigDishClient:
             self.websocket.send(json.dumps({"type": "goto_posvel", "id": self.message_id, "coords": "azel", "az_pos": az_pos, "az_vel": az_vel, "el_pos": el_pos, "el_vel": el_vel}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def goto_posvel_radec(self, ra_pos, dec_pos, ra_vel, dec_vel, executeat=None):
         if executeat is not None:
             self.websocket.send(json.dumps({"type": "goto_posvel", "id": self.message_id, "coords": "radec", "executeat": executeat, "ra_pos": ra_pos, "ra_vel": ra_vel, "dec_pos": dec_pos, "dec_vel": dec_vel}))
@@ -198,6 +225,7 @@ class BigDishClient:
             self.websocket.send(json.dumps({"type": "goto_posvel", "id": self.message_id, "coords": "radec", "ra_pos": ra_pos, "ra_vel": ra_vel, "dec_pos": dec_pos, "dec_vel": dec_vel}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def goto_posvel_gal(self, l_pos, b_pos, l_vel, b_vel, executeat=None):
         if executeat is not None:
             self.websocket.send(json.dumps({"type": "goto_posvel", "id": self.message_id, "coords": "gal", "executeat": executeat, "l_pos": l_pos, "l_vel": l_vel, "b_pos": b_pos, "b_vel": b_vel}))
@@ -205,6 +233,7 @@ class BigDishClient:
             self.websocket.send(json.dumps({"type": "goto_posvel", "id": self.message_id, "coords": "gal", "l_pos": l_pos, "l_vel": l_vel, "b_pos": b_pos, "b_vel": b_vel}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def track(self, coords, coord1, coord2, vel1=0.0, vel2=0.0, duration=1, executeat=None):
         #function for all track command types
         if coords == "azel":
@@ -216,6 +245,7 @@ class BigDishClient:
         else:
             return(f"Bad Command Coordinate System! {coords} is not a recognized coordinate system")
 
+    @_serialized
     def track_azel(self, az_pos, el_pos, az_vel=0.0, el_vel=0.0, duration=1, executeat=None):
         if executeat is not None:
             self.websocket.send(json.dumps({"type": "track", "id": self.message_id, "coords": "azel", "executeat": executeat, "az_pos": az_pos, "az_vel": az_vel, "el_pos": el_pos, "el_vel": el_vel, "duration": duration}))
@@ -223,6 +253,7 @@ class BigDishClient:
             self.websocket.send(json.dumps({"type": "track", "id": self.message_id, "coords": "azel", "az_pos": az_pos, "az_vel": az_vel, "el_pos": el_pos, "el_vel": el_vel, "duration": duration}))
         return self._wait_for_response(self.message_id)
     
+    @_serialized
     def track_radec(self, ra_pos, dec_pos, ra_vel=0.0, dec_vel=0.0, duration=1, executeat=None):
         if executeat is not None:
             self.websocket.send(json.dumps({"type": "track", "id": self.message_id, "coords": "radec", "executeat": executeat, "ra_pos": ra_pos, "ra_vel": ra_vel, "dec_pos": dec_pos, "dec_vel": dec_vel, "duration": duration}))
@@ -230,6 +261,7 @@ class BigDishClient:
             self.websocket.send(json.dumps({"type": "track", "id": self.message_id, "coords": "radec", "ra_pos": ra_pos, "ra_vel": ra_vel, "dec_pos": dec_pos, "dec_vel": dec_vel, "duration": duration}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def track_gal(self, l_pos, b_pos, l_vel=0.0, b_vel=0.0, duration=1, executeat=None):
         if executeat is not None:
             self.websocket.send(json.dumps({"type": "track", "id": self.message_id, "coords": "gal", "executeat": executeat, "l_pos": l_pos, "l_vel": l_vel, "b_pos": b_pos, "b_vel": b_vel, "duration": duration}))
@@ -237,6 +269,7 @@ class BigDishClient:
             self.websocket.send(json.dumps({"type": "track", "id": self.message_id, "coords": "gal", "l_pos": l_pos, "l_vel": l_vel, "b_pos": b_pos, "b_vel": b_vel, "duration": duration}))
         return self._wait_for_response(self.message_id)
 
+    @_serialized
     def get_posvel(self, coords, power):
         """
         coords can be either a string "azel", "radec", "gal" or a list containing any number of those.

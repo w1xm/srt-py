@@ -4,6 +4,7 @@ Module for Managing Different Motor Objects
 
 """
 from enum import Enum
+import time
 
 from .motors import NoMotor, Rot2Motor, H180Motor, PushRodMotor, W1XMBigDishMotor
 
@@ -52,6 +53,8 @@ class Rotor:
             Tuple of Lower and Upper Elevation Limits
         """
 
+        self.motor_type = motor_type
+
         if motor_type == RotorType.NONE or motor_type == RotorType.NONE.value:
             self.motor = NoMotor(port, baudrate, az_limits, el_limits)
             self.rotor_loop_cadence = 0.5
@@ -94,6 +97,29 @@ class Rotor:
             Azimuth and Elevation Coordinate as a Tuple of Floats
         """
         return self.motor.status()
+
+    def get_rotor_telemetry(self):
+        """
+        Latest Known rotator telemetry
+        passes through more useful info
+
+        Returns
+        -------
+        (float, float)
+            Azimuth and Elevation Coordinate as a Tuple of Floats
+        """
+
+        if self.motor_type == RotorType.W1XM_BIG_DISH or self.motor_type == RotorType.W1XM_BIG_DISH.value:
+            return self.motor.status()
+
+        else:
+            azel = self.motor.status()
+            telemetry={"az_pos" : azel[0],
+                        "el_pos": azel[1],
+                        "time": time()
+                        }
+
+            return telemetry
 
     def set_azimuth_elevation(self, az, el):
         """Sets the Azimuth and Elevation of the Motor

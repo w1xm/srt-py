@@ -142,25 +142,25 @@ def generate_app(config_dir, config_dict):
             [
                 html.H4("Antenna Session"),
                 dcc.Markdown(id="sidebar-bigdish-status"),
-                html.Div(
-                    [
-                        dbc.Button(
-                            "Connect",
-                            id="sidebar-bigdish-connect-btn",
-                            color="primary",
-                            size="sm",
-                            style={"margin-right": "6px"},
-                        ),
-                        dbc.Button(
-                            "Kick & Connect",
-                            id="sidebar-bigdish-kick-btn",
-                            color="danger",
-                            size="sm",
-                        ),
-                    ],
-                    style={"margin-top": "6px"},
-                ),
-                html.Div(id="sidebar-bigdish-result"),
+                # html.Div(
+                #     [
+                #         dbc.Button(
+                #             "Connect",
+                #             id="sidebar-bigdish-connect-btn",
+                #             color="primary",
+                #             size="sm",
+                #             style={"margin-right": "6px"},
+                #         ),
+                #         dbc.Button(
+                #             "Kick & Connect",
+                #             id="sidebar-bigdish-kick-btn",
+                #             color="danger",
+                #             size="sm",
+                #         ),
+                #     ],
+                #     style={"margin-top": "6px"},
+                # ),
+                # html.Div(id="sidebar-bigdish-result"),
             ]
         )
     sidebar = generate_sidebar(side_title, side_content)
@@ -189,7 +189,7 @@ def generate_app(config_dir, config_dict):
     app.validation_layout = html.Div(
         [
             layout,
-            monitor_page.generate_layout(config_dict["SOFTWARE"], config_dict["RADIO_NUM_CHANNELS"]),
+            monitor_page.generate_layout(config_dict["SOFTWARE"], config_dict["RADIO_NUM_CHANNELS"], bigdish=config_dict.get("MOTOR_TYPE") == "W1XMBIGDISH",),
             system_page.generate_layout(config_dict),
             #    figure_page.generate_layout()
         ]
@@ -365,23 +365,23 @@ def generate_app(config_dir, config_dict):
                 return "**Session busy** — another client is active"
             return "**Session active**"
 
-        @app.callback(
-            Output("sidebar-bigdish-result", "children"),
-            [
-                Input("sidebar-bigdish-connect-btn", "n_clicks"),
-                Input("sidebar-bigdish-kick-btn", "n_clicks"),
-            ],
-        )
-        def handle_bigdish_buttons(connect_clicks, kick_clicks):
-            ctx = _dash.callback_context
-            if not ctx.triggered:
-                return ""
-            button_id = ctx.triggered[0]["prop_id"].split(".")[0]
-            if button_id == "sidebar-bigdish-connect-btn":
-                command_thread.add_to_queue("bigdish_connect")
-            elif button_id == "sidebar-bigdish-kick-btn":
-                command_thread.add_to_queue("bigdish_connect kick")
-            return ""
+        # @app.callback(
+        #     Output("sidebar-bigdish-result", "children"),
+        #     [
+        #         Input("sidebar-bigdish-connect-btn", "n_clicks"),
+        #         Input("sidebar-bigdish-kick-btn", "n_clicks"),
+        #     ],
+        # )
+        # def handle_bigdish_buttons(connect_clicks, kick_clicks):
+        #     ctx = _dash.callback_context
+        #     if not ctx.triggered:
+        #         return ""
+        #     button_id = ctx.triggered[0]["prop_id"].split(".")[0]
+        #     if button_id == "sidebar-bigdish-connect-btn":
+        #         command_thread.add_to_queue("bigdish_connect")
+        #     elif button_id == "sidebar-bigdish-kick-btn":
+        #         command_thread.add_to_queue("bigdish_connect kick")
+        #     return ""
 
     @app.callback(Output("page-content", "children"), [Input("url", "pathname")])
     def render_page_content(pathname):
@@ -398,7 +398,7 @@ def generate_app(config_dir, config_dict):
         """
 
         if pathname in ["/", f"/{pages['Monitor Page']}"]:
-            return monitor_page.generate_layout(config_dict["SOFTWARE"], config_dict["RADIO_NUM_CHANNELS"])
+            return monitor_page.generate_layout(config_dict["SOFTWARE"], config_dict["RADIO_NUM_CHANNELS"],bigdish=config_dict.get("MOTOR_TYPE") == "W1XMBIGDISH",)
         elif pathname == f"/{pages['System Page']}":
             return system_page.generate_layout(config_dict)
         # elif pathname == f"/{pages['Figure Page']}":

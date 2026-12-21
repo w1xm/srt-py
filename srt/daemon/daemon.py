@@ -176,6 +176,9 @@ class SmallRadioTelescopeDaemon:
 
         #print("test", self.stow_location)
         self.rotor_location = self.stow_location
+        self.rotor_telemetry = {"az_pos" : self.rotor_location[0],
+                                "el_pos" : self.rotor_location[0],
+                                "time" : time()}
 
         self.rotor_destination = self.stow_location
         self.rotor_offsets = (0.0, 0.0)
@@ -1070,7 +1073,7 @@ class SmallRadioTelescopeDaemon:
 
                 self.ephemeris_time_locs = (self.ephemeris_tracker.get_all_azel_time())
 
-            #sleep(0.1)
+            sleep(0.1)
 
     def update_target_position(self): 
         """Update position of point we are tracking separately from the display ephemeris
@@ -1113,15 +1116,19 @@ class SmallRadioTelescopeDaemon:
 
 
     def update_rotor_status(self):
-        """Periodically Sets Rotor Azimuth and Elevation and Fetches New Antenna Position
-
-        Is Operated as an Infinite Looping Thread Function
+        """
+        Periodically Sets Rotor Azimuth and Elevation and Fetches New Antenna Position
+        Operated as an Infinite Looping Thread Function
 
         Returns
         -------
         None
 
         """
+
+        #zmq socket for antenna telemetry sent to radio process for metadata tagging
+        pos_socket = zmq.Context.instance().socket(zmq.PUB)
+        pos_socket.bind("tcp://127.0.0.1:5564")
 
         last_time = time()
 
@@ -1143,24 +1150,12 @@ class SmallRadioTelescopeDaemon:
                         )
                     ) and (time() - start_time) < 15:
                         past_rotor_location = self.rotor_location
-                        self.rotor_location = self.rotor.get_azimuth_elevation()
+                        self.rotor_telemetry = self.rotor.get_rotor_telemetry()
+                        self.rotor_location = (self.rotor_telemetry["az_pos"], self.rotor_telemetry["el_pos"])
                         #print(past_rotor_location, self.rotor_location)
                         if not self.rotor_location == past_rotor_location:
 
-                            obstime = Time.now()
-
-                            g_lat, g_lon = self.ephemeris_tracker.convert_to_gal_coord(self.rotor_location)
-                            self.radio_queue.put(("motor_az", float(self.rotor_location[0])))
-                            self.radio_queue.put(("motor_el", float(self.rotor_location[1])))
-                            self.radio_queue.put(("glat", g_lat))
-                            self.radio_queue.put(("glon", g_lon))
-
-                            #compute vlsr for where we're actually pointed. we don't really care if it's theoretically different for the target object
-                            
-                            azel_frame = AltAz(obstime=obstime, location=self.ephemeris_tracker.location, alt=self.rotor_location[1] * u.deg, az=self.rotor_location[0] * u.deg)
-                            sky_coord = SkyCoord(azel_frame)
-                            self.current_vlsr = self.ephemeris_tracker.calculate_vlsr(sky_coord,obstime)
-                            self.radio_queue.put(("vlsr", float(self.current_vlsr)))
+                            self.publish_telemetry(pos_socket)
 
                         sleep(self.rotor.rotor_loop_cadence)
                 else:
@@ -1174,22 +1169,10 @@ class SmallRadioTelescopeDaemon:
                         #sleep(0.3) #move this to the pointing routine in motors.py where it belongs
 
                         past_rotor_location = self.rotor_location
-                        self.rotor_location = self.rotor.get_azimuth_elevation()
+                        self.rotor_telemetry = self.rotor.get_rotor_telemetry()
+                        self.rotor_location = (self.rotor_telemetry["az_pos"], self.rotor_telemetry["el_pos"])
 
-                        obstime = Time.now()
-
-                        g_lat, g_lon = self.ephemeris_tracker.convert_to_gal_coord(self.rotor_location)
-                        self.radio_queue.put(("motor_az", float(self.rotor_location[0])))
-                        self.radio_queue.put(("motor_el", float(self.rotor_location[1])))
-                        self.radio_queue.put(("glat", g_lat))
-                        self.radio_queue.put(("glon", g_lon))
-
-                        #compute vlsr for where we're actually pointed. we don't really care if it's theoretically different for the target object
-                                
-                        azel_frame = AltAz(obstime=obstime, location=self.ephemeris_tracker.location, alt=self.rotor_location[1] * u.deg, az=self.rotor_location[0] * u.deg)
-                        sky_coord = SkyCoord(azel_frame)
-                        self.current_vlsr = self.ephemeris_tracker.calculate_vlsr(sky_coord,obstime)
-                        self.radio_queue.put(("vlsr", float(self.current_vlsr)))
+                        self.publish_telemetry(pos_socket)
 
                         last_time = time()
 
@@ -1201,6 +1184,41 @@ class SmallRadioTelescopeDaemon:
                 self.log_message(str(e))
             except ValueError as e:
                 self.log_message(str(e))
+            except TimeoutError as e:
+                self.log_message(str(e))
+            except ConnectionError as e:
+                self.log_message(str(e))
+
+
+    def publish_telemetry(self, pos_socket):
+        """Send the current rotor telemetry, with derived coordinates, as one message."""
+        az = self.rotor_telemetry["az_pos"]
+        el = self.rotor_telemetry["el_pos"]
+        read_time = self.rotor_telemetry["time"]
+
+        try:
+            az_vel = self.rotor_telemetry["az_vel"]
+            el_vel = self.rotor_telemetry["el_vel"]
+        except:
+            az_vel = 0
+            el_vel = 0
+
+        obstime = Time(read_time, format="unix")
+        g_lat, g_lon = self.ephemeris_tracker.convert_to_gal_coord(self.rotor_location, time=obstime)
+        azel_frame = AltAz(obstime=obstime, location=self.ephemeris_tracker.location,
+                            alt=el * u.deg, az=az * u.deg)
+        self.current_vlsr = self.ephemeris_tracker.calculate_vlsr(SkyCoord(azel_frame), obstime)
+        pos_socket.send_json({
+            "pos_time": float(read_time),
+            "az": float(az),
+            "el": float(el),
+            "az_vel"  : float(az_vel),
+            "el_vel"  : float(el_vel),
+            "glat": float(g_lat),
+            "glon": float(g_lon),
+            "vlsr": float(self.current_vlsr),
+        })
+
 
     def update_status(self):
         """Periodically Publishes Daemon Status for Dashboard (or any other subscriber)
@@ -1263,10 +1281,11 @@ class SmallRadioTelescopeDaemon:
         rpc_server = ServerProxy("http://localhost:5557/")
         while True:
             method, value = self.radio_queue.get()
-            #print(method)
-            #print(np.shape(value))
             call = getattr(rpc_server, f"set_{method}")
-            call(value)
+            try:
+                call(value)
+            except:
+                self.log_message(f"error while writing {method} to radio")
             sleep(0.01)
 
     def update_command_queue(self):
@@ -1286,23 +1305,6 @@ class SmallRadioTelescopeDaemon:
             cmd = command_socket.recv_string()
             self.command_queue.put(cmd)
 
-    def srt_daemon_main(self):
-        """Starts and Processes Commands for the SRT
-Commands Coming in Over ZMQ PUSH/PULL
-
-        Is Operated as an Infinite Looping Thread Function
-
-        Returns
-        -------
-        None
-        """
-        context = zmq.Context()
-        command_port = 5556
-        command_socket = context.socket(zmq.PULL)
-        command_socket.bind("tcp://*:%s" % command_port)
-        while True:
-            cmd = command_socket.recv_string()
-            self.command_queue.put(cmd)
 
     def srt_daemon_main(self):
         """Starts and Processes Commands for the SRT
@@ -1341,18 +1343,6 @@ Commands Coming in Over ZMQ PUSH/PULL
             ),
             "Sample Rate": ("samp_rate", self.radio_sample_frequency),
             "RF Gain": ("rf_gain", self.radio_rf_gain),
-            "Motor Azimuth": ("motor_az", self.rotor_location[0]),
-            "Motor Elevation": ("motor_el", self.rotor_location[1]),
-            "Motor GalLat": (
-                "glat",
-                self.ephemeris_tracker.convert_to_gal_coord(
-                    self.rotor_location)[0],
-            ),
-            "Motor GalLon": (
-                "glon",
-                self.ephemeris_tracker.convert_to_gal_coord(
-                    self.rotor_location)[1],
-            ),
             "Object Tracking": ("soutrack", "at_stow"),
             "System Temp": ("tsys", self.temp_sys.tolist()),
             "Calibration Temp": ("tcal", self.temp_cal.tolist()),
@@ -1494,17 +1484,16 @@ Commands Coming in Over ZMQ PUSH/PULL
                     if self.bigdish_config is None:
                         self.log_message("bigdish_connect: motor is not W1XMBIGDISH")
                     else:
-                        self.log_message(f"Temporarily disabled for thread safety")
-                        # kick = len(command_parts) > 1 and command_parts[1].lower() == "kick"
-                        # try:
-                        #     granted = self.rotor.motor.client.initialize_connection(kick_others=kick)
-                        #     self.bigdish_session_busy = not granted
-                        #     if granted:
-                        #         self.log_message("BigDish session connected")
-                        #     else:
-                        #         self.log_message("BigDish session busy — another client is active")
-                        # except Exception as e:
-                        #     self.log_message(f"BigDish connect error: {e}")
+                        kick = len(command_parts) > 1 and command_parts[1].lower() == "kick"
+                        try:
+                            granted = self.rotor.motor.client.initialize_connection(kick_others=kick)
+                            self.bigdish_session_busy = not granted
+                            if granted:
+                                self.log_message("BigDish session connected")
+                            else:
+                                self.log_message("BigDish session busy — another client is active")
+                        except Exception as e:
+                            self.log_message(f"BigDish connect error: {e}")
                 else:
                     self.log_message(f"Command Not Identified '{command}'")
                 self.command_queue.task_done()

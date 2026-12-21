@@ -931,7 +931,7 @@ def generate_popups(software):
     )
 
 
-def generate_layout(software,num_channels):
+def generate_layout(software,num_channels,bigdish=False):
     """Generates the Basic Layout for the Monitor Page
 
     Returns
@@ -997,6 +997,12 @@ def generate_layout(software,num_channels):
             dbc.DropdownMenuItem("Shutdown", id="btn-quit"),
         ],
     }
+    if bigdish:
+        drop_down_buttons_srt["Antenna"] += [
+            dbc.DropdownMenuItem(divider=True),
+            dbc.DropdownMenuItem("Connect", id="btn-bigdish-connect"),
+            dbc.DropdownMenuItem("Kick & Connect", id="btn-bigdish-kick"),
+        ]
     if software == "Very Small Radio Telescope":
         layout = html.Div(
             [
@@ -1023,6 +1029,7 @@ def generate_layout(software,num_channels):
                     #generate_third_row(),
                     generate_popups(software),
                     html.Div(id="signal", style={"display": "none"}),
+                    html.Div(id="bigdish-signal", style={"display": "none"}),
                 ]
             )
         else: #multichannel
@@ -1037,6 +1044,7 @@ def generate_layout(software,num_channels):
                     #generate_third_row(),
                     generate_popups(software),
                     html.Div(id="signal", style={"display": "none"}),
+                    html.Div(id="bigdish-signal", style={"display": "none"}),
                 ]
             )
     return layout
@@ -1887,3 +1895,22 @@ def register_callbacks(
                 command_thread.add_to_queue("clearcal")
             elif button_id == "btn-loadcal":
                 command_thread.add_to_queue("loadcal")
+
+    if config.get("MOTOR_TYPE") == "W1XMBIGDISH":
+        @app.callback(
+            Output("bigdish-signal", "children"),
+            [
+                Input("btn-bigdish-connect", "n_clicks"),
+                Input("btn-bigdish-kick", "n_clicks"),
+            ],
+        )
+        def bigdish_button_pressed(n_connect, n_kick):
+            ctx = dash.callback_context
+            if not ctx.triggered:
+                return ""
+            button_id = ctx.triggered[0]["prop_id"].split(".")[0]
+            if button_id == "btn-bigdish-connect":
+                command_thread.add_to_queue("bigdish_connect")
+            elif button_id == "btn-bigdish-kick":
+                command_thread.add_to_queue("bigdish_connect kick")
+            return ""

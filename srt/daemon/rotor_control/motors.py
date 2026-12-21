@@ -835,9 +835,8 @@ class W1XMBigDishMotor(Motor):
 
         Returns
         -------
-        (float, float)
-            Current Azimuth and Elevation Coordinate as a Tuple of Floats
+        response dictionary from antenna
         """
         pos = self.client.get_posvel("azel", False)
-        self.position = (pos["az_pos"], pos["el_pos"])
-        return self.position
+        #self.position = (pos["az_pos"], pos["el_pos"])
+        return pos

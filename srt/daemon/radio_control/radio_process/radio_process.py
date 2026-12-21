@@ -10,6 +10,9 @@
 
 from gnuradio import blocks
 import pmt
+import json
+import zmq
+
 from gnuradio import fft
 from gnuradio.fft import window
 from gnuradio import filter
@@ -32,6 +35,7 @@ from . import filter_integrate  # grc-generated hier_block
 #from . import calibrator_control_strobe
 from . import weighted_overlap_fft  # grc-generated hier_block manually relocated to directory
 from . import tagging_and_synchronous_ctl as tagging_and_ctl
+
 
 
 class radio_process(gr.top_block):
@@ -62,6 +66,10 @@ class radio_process(gr.top_block):
         self.rf_freq = rf_freq = freq
         self.motor_el = motor_el = np.nan
         self.motor_az = motor_az = np.nan
+        self.motor_az_vel = motor_az_vel = np.nan
+        self.motor_el_vel = motor_el_vel = np.nan
+        self.pos_time = np.nan
+        self._metadata_lock = threading.RLock()
         self.is_running = is_running = False
         self.glon = glon = np.nan
         self.glat = glat = np.nan
@@ -167,6 +175,58 @@ class radio_process(gr.top_block):
         self.connect((self.weighted_overlap_fft_0, 0), (self.blocks_multiply_conjugate_cc_0, 0))
         self.connect((self.weighted_overlap_fft_0, 0), (self.blocks_multiply_conjugate_cc_0, 1))
 
+        #################################################
+        # launch telemetry thread
+        #################################################
+        self._position_thread = threading.Thread(target=self._position_listener, daemon=True)
+        self._position_thread.start()
+
+
+    def _rebuild_metadata(self):
+        with self._metadata_lock:
+            self.set_metadata_dict(pmt.to_pmt({
+                "num_bins": self.num_bins, 
+                "samp_rate": self.samp_rate,
+                "num_integrations": self.num_integrations,
+                "pos_time": self.pos_time,
+                "motor_az": self.motor_az, 
+                "motor_el": self.motor_el, 
+                "motor_az_vel": self.motor_az_vel, 
+                "motor_el_vel": self.motor_el_vel, 
+                "freq": self.freq,
+                "tsys": [float(n) for n in self.tsys], 
+                "tcal": [float(n) for n in self.tcal],
+                "cal_pwr": [float(n) for n in self.cal_pwr],
+                "vlsr": self.vlsr, 
+                "glat": self.glat, 
+                "glon": self.glon,
+                "soutrack": self.soutrack, 
+                "bsw": self.beam_switch,
+            }))
+
+    def set_position(self, pos):
+        with self._metadata_lock:
+            self.pos_time = pos["pos_time"]
+            self.motor_az = pos["az"]
+            self.motor_el = pos["el"]
+            self.motor_az_vel = pos["az_vel"]
+            self.motor_el_vel = pos["el_vel"]
+            self.glat = pos["glat"]
+            self.glon = pos["glon"]
+            self.vlsr = pos["vlsr"]
+            self._rebuild_metadata()
+
+    def _position_listener(self):
+        sock = zmq.Context.instance().socket(zmq.SUB)
+        sock.setsockopt(zmq.CONFLATE, 1)        # must be set before connect
+        sock.setsockopt_string(zmq.SUBSCRIBE, "")
+        sock.connect("tcp://127.0.0.1:5564")
+        while True:
+            try:
+                self.set_position(json.loads(sock.recv()))
+            except Exception as e:
+                print(f"position listener: {e}")
+
 
     def get_num_bins(self):
         return self.num_bins
@@ -179,7 +239,7 @@ class radio_process(gr.top_block):
         self.set_fft_window(window.blackmanharris(self.num_bins))
         self.set_sinc_sample_locations(np.arange(-np.pi*4/2.0, np.pi*4/2.0, np.pi/self.num_bins))
         self.set_tag_period(self.num_bins*self.num_integrations)
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
         self.weighted_overlap_fft_0.set_num_bins(self.num_bins)
         
     def get_num_channels(self):
@@ -202,7 +262,7 @@ class radio_process(gr.top_block):
         self.num_integrations = num_integrations
         self.set_tag_period(self.num_bins*self.num_integrations)
         self.blocks_multiply_const_xx_0_0_0_0.set_k(1.0/float(self.num_integrations))
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
         self.weighted_overlap_fft_0.set_num_integrations(self.num_integrations)
     
     def get_sinc_sample_locations(self):
@@ -225,28 +285,28 @@ class radio_process(gr.top_block):
     def set_freq(self, freq):
         self.freq = freq
         self.set_rf_freq(self.freq)
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_vlsr(self):
         return self.vlsr
 
     def set_vlsr(self, vlsr):
         self.vlsr = vlsr
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_tsys(self):
         return self.tsys
 
     def set_tsys(self, tsys):
         self.tsys = tsys
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_tcal(self):
         return self.tcal
 
     def set_tcal(self, tcal):
         self.tcal = tcal
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_tag_period(self):
         return self.tag_period
@@ -260,14 +320,14 @@ class radio_process(gr.top_block):
 
     def set_soutrack(self, soutrack):
         self.soutrack = soutrack
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_samp_rate(self):
         return self.samp_rate
 
     def set_samp_rate(self, samp_rate):
         self.samp_rate = samp_rate
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
         self.tagging_and_ctl_0.cal_interval = self.tag_period/self.samp_rate
         self.tagging_and_ctl_0.samp_rate = self.samp_rate
 
@@ -295,14 +355,14 @@ class radio_process(gr.top_block):
 
     def set_motor_el(self, motor_el):
         self.motor_el = motor_el
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_motor_az(self):
         return self.motor_az
 
     def set_motor_az(self, motor_az):
         self.motor_az = motor_az
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_is_running(self):
         return self.is_running
@@ -315,14 +375,14 @@ class radio_process(gr.top_block):
 
     def set_glon(self, glon):
         self.glon = glon
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_glat(self):
         return self.glat
 
     def set_glat(self, glat):
         self.glat = glat
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_fft_window(self):
         return self.fft_window
@@ -371,7 +431,7 @@ class radio_process(gr.top_block):
     def set_cal_pwr(self, cal_pwr):
         self.cal_pwr = cal_pwr
         self.blocks_multiply_const_vxx_1.set_k(1/(self.cal_pwr[0]* self.cal_values[0]))
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_cal_on(self):
         return self.cal_on
@@ -386,7 +446,7 @@ class radio_process(gr.top_block):
 
     def set_beam_switch(self, beam_switch):
         self.beam_switch = beam_switch
-        self.set_metadata_dict(pmt.to_pmt({"num_bins": self.num_bins, "samp_rate": self.samp_rate, "num_integrations": self.num_integrations, "motor_az": self.motor_az, "motor_el": self.motor_el, "freq": self.freq, "tsys": [float(n) for n in self.tsys], "tcal": [float(n) for n in self.tcal], "cal_pwr": [float(n) for n in self.cal_pwr], "vlsr": self.vlsr, "glat": self.glat, "glon": self.glon, "soutrack": self.soutrack, "bsw": self.beam_switch}))
+        self._rebuild_metadata()
 
     def get_metadata_dict(self):
         return self.metadata_dict
